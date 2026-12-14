@@ -69,6 +69,13 @@ usertrap(void)
   } else if ((which_dev = devintr()) != 0) {
     // ok
   } else if ((r_scause() == 15 || r_scause() == 13) &&
+             r_stval() >= MMAPBASE) {
+      uint64 va = r_stval();
+      int write = r_scause() == 15;
+      intr_on();
+      if (!mmapfault(p, va, write))
+          setkilled(p);
+  } else if ((r_scause() == 15 || r_scause() == 13) &&
              vmfault(p->pagetable, p->sz, r_stval(),
                      (r_scause() == 13) ? 1 : 0) != 0) {
     // page fault on lazily-allocated page
@@ -82,8 +89,27 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
-    yield();
+  if (which_dev == 2) {
+
+      if (p->alarm_interval > 0 &&
+          !p->alarm_active) {
+
+          p->alarm_elapsed++;
+
+          if (p->alarm_elapsed >= p->alarm_interval) {
+
+              p->alarm_elapsed = 0;
+
+              p->alarm_saved = *p->trapframe;
+
+              p->alarm_active = 1;
+
+              p->trapframe->epc = p->alarm_handler;
+          }
+      }
+
+      yield();
+  }
 
   prepare_return();
 

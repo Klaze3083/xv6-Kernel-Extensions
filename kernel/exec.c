@@ -64,9 +64,12 @@ kexec(char *path, char **argv)
       continue;
     if (ph.memsz < ph.filesz)
       goto bad;
-    if (ph.vaddr + ph.memsz < ph.vaddr)
-      goto bad;
+    if (ph.vaddr + ph.memsz < ph.vaddr ||
+        ph.vaddr + ph.memsz >= MMAPBASE)
+        goto bad;
     if (ph.vaddr % PGSIZE != 0)
+      goto bad;
+    if (sz + (USERSTACK + 1) * PGSIZE > MMAPBASE)
       goto bad;
     uint64 sz1;
     if ((sz1 = uvmalloc(pagetable, sz, ph.vaddr + ph.memsz,
@@ -129,6 +132,11 @@ kexec(char *path, char **argv)
       last = s + 1;
   safestrcpy(p->name, last, sizeof(p->name));
 
+  p->alarm_interval = 0;
+  p->alarm_elapsed = 0;
+  p->alarm_active = 0;
+  p->alarm_handler = 0;
+  vmacleanup(p);
   // Commit to the user image.
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;

@@ -76,6 +76,8 @@ sys_read(void)
   argint(2, &n);
   if (argfd(0, 0, &f) < 0)
     return -1;
+  if (n < 0 || mmap_prefault(p, n, 1) < 0)
+      return -1;
   return fileread(f, p, n);
 }
 
@@ -116,6 +118,8 @@ sys_fstat(void)
   argaddr(1, &st);
   if (argfd(0, 0, &f) < 0)
     return -1;
+  if (mmap_prefault(st, sizeof(struct stat), 1) < 0)
+      return -1;
   return filestat(f, st);
 }
 
@@ -256,7 +260,7 @@ bad:
 }
 
 static struct inode *
-create(char *path, short type, short major, short minor)
+create(char *path, short type, short major, short minor, char *target)
 {
   struct inode *ip, *dp;
   char name[DIRSIZ];
@@ -302,7 +306,12 @@ create(char *path, short type, short major, short minor)
     if (dirlink(ip, ".", ip->inum) < 0 || dirlink(ip, "..", dp->inum) < 0)
       goto fail;
   }
+  if (type == T_SYMLINK &&
+      writei(ip, 0, (uint64)target, 0, strlen(target) + 1)
+          != strlen(target) + 1) {
 
+      goto fail;
+  }
   if (dirlink(dp, name, ip->inum) < 0)
     goto fail;
 
@@ -340,23 +349,32 @@ sys_open(void)
 
   begin_op();
 
-  if (omode & O_CREATE) {
-    ip = create(path, T_FILE, 0, 0);
-    if (ip == 0) {
+  ip = nameifollow(path, !(omode & O_NOFOLLOW));
+
+  if (ip) {
+
+      ilock(ip);
+
+  } else if (omode & O_CREATE) {
+
+      ip = create(path, T_FILE, 0, 0, 0);
+  }
+
+  if (!ip) {
+
       end_op();
+
       return -1;
-    }
-  } else {
-    if ((ip = namei(path)) == 0) {
-      end_op();
-      return -1;
-    }
-    ilock(ip);
-    if (ip->type == T_DIR && omode != O_RDONLY) {
+  }
+
+  if (ip->type == T_DIR &&
+      (omode & (O_WRONLY | O_RDWR | O_TRUNC | O_CREATE))) {
+
       iunlockput(ip);
+
       end_op();
+
       return -1;
-    }
   }
 
   if (ip->type == T_DEVICE && (ip->major < 0 || ip->major >= NDEV)) {
@@ -401,7 +419,7 @@ sys_mkdir(void)
   struct inode *ip;
 
   begin_op();
-  if (argstr(0, path, MAXPATH) < 0 || (ip = create(path, T_DIR, 0, 0)) == 0) {
+  if (argstr(0, path, MAXPATH) < 0 || (ip = create(path, T_DIR, 0, 0, 0)) == 0) {
     end_op();
     return -1;
   }
@@ -421,7 +439,7 @@ sys_mknod(void)
   argint(1, &major);
   argint(2, &minor);
   if ((argstr(0, path, MAXPATH)) < 0 ||
-      (ip = create(path, T_DEVICE, major, minor)) == 0) {
+      (ip = create(path, T_DEVICE, major, minor, 0)) == 0) {
     end_op();
     return -1;
   }
@@ -438,7 +456,7 @@ sys_chdir(void)
   struct proc *p = myproc();
 
   begin_op();
-  if (argstr(0, path, MAXPATH) < 0 || (ip = namei(path)) == 0) {
+  if (argstr(0, path, MAXPATH) < 0 || (ip = nameifollow(path, 1)) == 0) {
     end_op();
     return -1;
   }
@@ -507,6 +525,8 @@ sys_pipe(void)
   struct proc *p = myproc();
 
   argaddr(0, &fdarray);
+  if (mmap_prefault(fdarray, 2 * sizeof(int), 1) < 0)
+      return -1;
   if (pipealloc(&rf, &wf) < 0)
     return -1;
   fd0 = -1;
@@ -527,4 +547,36 @@ sys_pipe(void)
     return -1;
   }
   return 0;
+}
+
+uint64
+sys_symlink(void)
+{
+    char target[MAXPATH];
+    char path[MAXPATH];
+
+    struct inode *ip;
+
+    if (argstr(0, target, MAXPATH) <= 0 ||
+        argstr(1, path, MAXPATH) <= 0) {
+
+        return -1;
+    }
+
+    begin_op();
+
+    ip = create(path, T_SYMLINK, 0, 0, target);
+
+    if (ip == 0) {
+
+        end_op();
+
+        return -1;
+    }
+
+    iunlockput(ip);
+
+    end_op();
+
+    return 0;
 }

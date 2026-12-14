@@ -25,7 +25,13 @@ char *sys_sbrk(int, int);
 int pause(int);
 int uptime(void);
 int sync(void);
+int sigalarm(int, void (*)(void));
+int sigreturn(void);
 
+int symlink(const char *, const char *);
+
+void *mmap(void *, uint64, int, int, int, uint64);
+int munmap(void *, uint64);
 // ulib.c
 int stat(const char *, struct stat *);
 char *strcpy(char *, const char *);

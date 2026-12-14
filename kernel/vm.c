@@ -368,6 +368,7 @@ copyout(pagetable_t pagetable, uint64 psz, uint64 dstva, char *src, uint64 len)
     if (n > len)
       n = len;
     memmove((void *)(pa0 + (dstva - va0)), src, n);
+    *pte |= PTE_D;
 
     len -= n;
     src += n;
@@ -416,6 +417,9 @@ copyinstr(pagetable_t pagetable, uint64 psz, char *dst, uint64 srcva,
   int got_null = 0;
 
   while (got_null == 0 && max > 0) {
+    if (srcva >= MMAPBASE &&
+        mmap_prefault(srcva, 1, 0) < 0)
+        return -1;
     va0 = PGROUNDDOWN(srcva);
     pa0 = walkaddr(pagetable, va0);
     if (pa0 == 0) {

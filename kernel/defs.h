@@ -49,6 +49,7 @@ void            iunlockput(struct inode*);
 void            iupdate(struct inode*);
 int             namecmp(const char*, const char*);
 struct inode*   namei(char*);
+struct inode*   nameifollow(char *, int);
 struct inode*   nameiparent(char*, char*);
 int             readi(struct inode*, int, uint64, uint, uint);
 void            stati(struct inode*, struct stat*);
@@ -184,3 +185,9 @@ void            virtio_disk_intr(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x) / sizeof((x)[0]))
+
+// mmap.c
+uint64 mmapfault(struct proc *, uint64, int);
+int vmafork(struct proc *, struct proc *);
+void vmacleanup(struct proc *);
+int mmap_prefault(uint64, uint64, int);

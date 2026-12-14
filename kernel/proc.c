@@ -124,7 +124,11 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-
+  p->alarm_interval = 0;
+  p->alarm_elapsed = 0;
+  p->alarm_active = 0;
+  p->alarm_handler = 0;
+  memset(p->vmas, 0, sizeof(p->vmas));
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
     freeproc(p);
@@ -240,7 +244,7 @@ growproc(int n)
 
   sz = p->sz;
   if (n > 0) {
-    if (sz + n > TRAPFRAME) {
+    if (sz + n > MMAPBASE) {
       return -1;
     }
     if ((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0) {
@@ -274,8 +278,18 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  if (vmafork(p, np) < 0) {
+      freeproc(np);
+      release(&np->lock);
+      return -1;
+  }
 
   // copy saved user registers.
+  np->alarm_interval = p->alarm_interval;
+  np->alarm_elapsed = p->alarm_elapsed;
+  np->alarm_active = p->alarm_active;
+  np->alarm_handler = p->alarm_handler;
+  np->alarm_saved = p->alarm_saved;
   *(np->trapframe) = *(p->trapframe);
 
   // Cause fork to return 0 in the child.
@@ -330,6 +344,7 @@ kexit(int status)
   if (p == initproc)
     panic("init exiting");
 
+  vmacleanup(p);
   // Close all open files.
   for (int fd = 0; fd < NOFILE; fd++) {
     if (p->ofile[fd]) {

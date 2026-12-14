@@ -87,6 +87,7 @@ main(int argc, char *argv[])
 
   assert((BSIZE % sizeof(struct dinode)) == 0);
   assert((BSIZE % sizeof(struct dirent)) == 0);
+  assert(sizeof(struct dinode) == 64);
 
   fsfd = open(argv[1], O_RDWR | O_CREAT | O_TRUNC, 0666);
   if (fsfd < 0)
@@ -240,17 +241,27 @@ ialloc(ushort type)
 void
 balloc(int used)
 {
-  uchar buf[BSIZE];
-  int i;
+    uchar buf[BSIZE];
+    int i;
 
-  printf("balloc: first %d blocks have been allocated\n", used);
-  assert(used < BPB);
-  bzero(buf, BSIZE);
-  for (i = 0; i < used; i++) {
-    buf[i / 8] = buf[i / 8] | (0x1 << (i % 8));
-  }
-  printf("balloc: write bitmap block at sector %d\n", sb.bmapstart);
-  wsect(sb.bmapstart, buf);
+    printf("balloc: first %d blocks have been allocated\n",
+           used);
+
+    assert(used <= FSSIZE);
+
+    for (int b = 0; b < nbitmap; b++) {
+
+        bzero(buf, BSIZE);
+
+        for (i = 0;
+             i < BPB && b * BPB + i < used;
+             i++) {
+
+            buf[i / 8] |= 1 << (i % 8);
+        }
+
+        wsect(xint(sb.bmapstart) + b, buf);
+    }
 }
 
 #define min(a, b) ((a) < (b) ? (a) : (b))
@@ -258,45 +269,105 @@ balloc(int used)
 void
 iappend(uint inum, void *xp, int n)
 {
-  char *p = (char *)xp;
-  uint fbn, off, n1;
-  struct dinode din;
-  char buf[BSIZE];
-  uint indirect[NINDIRECT];
-  uint x;
+    char *p = (char *)xp;
 
-  rinode(inum, &din);
-  off = xint(din.size);
-  // printf("append inum %d at off %d sz %d\n", inum, off, n);
-  while (n > 0) {
-    fbn = off / BSIZE;
-    assert(fbn < MAXFILE);
-    if (fbn < NDIRECT) {
-      if (xint(din.addrs[fbn]) == 0) {
-        din.addrs[fbn] = xint(freeblock++);
-      }
-      x = xint(din.addrs[fbn]);
-    } else {
-      if (xint(din.addrs[NDIRECT]) == 0) {
-        din.addrs[NDIRECT] = xint(freeblock++);
-      }
-      rsect(xint(din.addrs[NDIRECT]), (char *)indirect);
-      if (indirect[fbn - NDIRECT] == 0) {
-        indirect[fbn - NDIRECT] = xint(freeblock++);
-        wsect(xint(din.addrs[NDIRECT]), (char *)indirect);
-      }
-      x = xint(indirect[fbn - NDIRECT]);
+    uint fbn, off, n1;
+
+    struct dinode din;
+
+    char buf[BSIZE];
+
+    uint indirect[NINDIRECT];
+
+    uint x;
+
+    rinode(inum, &din);
+
+    off = xint(din.size);
+
+    while (n > 0) {
+
+        fbn = off / BSIZE;
+
+        assert(fbn < MAXFILE);
+
+        // Direct blocks.
+        if (fbn < NDIRECT) {
+
+            if (xint(din.addrs[fbn]) == 0)
+                din.addrs[fbn] = xint(freeblock++);
+
+            x = xint(din.addrs[fbn]);
+
+        // Singly indirect blocks.
+        } else if (fbn < NDIRECT + NINDIRECT) {
+
+            if (xint(din.addrs[NDIRECT]) == 0)
+                din.addrs[NDIRECT] = xint(freeblock++);
+
+            rsect(xint(din.addrs[NDIRECT]), indirect);
+
+            if (indirect[fbn - NDIRECT] == 0) {
+
+                indirect[fbn - NDIRECT] = xint(freeblock++);
+
+                wsect(xint(din.addrs[NDIRECT]), indirect);
+            }
+
+            x = xint(indirect[fbn - NDIRECT]);
+
+        // Doubly indirect blocks.
+        } else {
+
+            uint bn = fbn - NDIRECT - NINDIRECT;
+
+            uint outer = bn / NINDIRECT;
+            uint inner = bn % NINDIRECT;
+
+            if (!din.addrs[NDIRECT + 1])
+                din.addrs[NDIRECT + 1] = xint(freeblock++);
+
+            rsect(xint(din.addrs[NDIRECT + 1]), indirect);
+
+            if (!indirect[outer]) {
+
+                indirect[outer] = xint(freeblock++);
+
+                wsect(xint(din.addrs[NDIRECT + 1]), indirect);
+            }
+
+            uint child = xint(indirect[outer]);
+
+            rsect(child, indirect);
+
+            if (!indirect[inner]) {
+
+                indirect[inner] = xint(freeblock++);
+
+                wsect(child, indirect);
+            }
+
+            x = xint(indirect[inner]);
+        }
+
+        assert(freeblock <= FSSIZE);
+
+        n1 = min(n, (fbn + 1) * BSIZE - off);
+
+        rsect(x, buf);
+
+        bcopy(p, buf + off - fbn * BSIZE, n1);
+
+        wsect(x, buf);
+
+        n -= n1;
+        off += n1;
+        p += n1;
     }
-    n1 = min(n, (fbn + 1) * BSIZE - off);
-    rsect(x, buf);
-    bcopy(p, buf + off - (fbn * BSIZE), n1);
-    wsect(x, buf);
-    n -= n1;
-    off += n1;
-    p += n1;
-  }
-  din.size = xint(off);
-  winode(inum, &din);
+
+    din.size = xint(off);
+
+    winode(inum, &din);
 }
 
 void

@@ -78,6 +78,19 @@ struct trapframe {
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+#define NVMA 16
+
+struct vma {
+    uint64 addr;
+    uint64 len;
+    uint64 offset;
+
+    int prot;
+    int flags;
+
+    struct file *file;
+};
+
 // Per-process state
 struct proc {
   struct spinlock lock;
@@ -97,6 +110,12 @@ struct proc {
   uint64 sz;                   // Size of process memory (bytes)
   pagetable_t pagetable;       // User page table
   struct trapframe *trapframe; // data page for trampoline.S
+  int alarm_interval;
+  int alarm_elapsed;
+  int alarm_active;
+  uint64 alarm_handler;
+  struct trapframe alarm_saved;
+  struct vma vmas[NVMA];
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
